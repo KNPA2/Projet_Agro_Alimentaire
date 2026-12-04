@@ -1,0 +1,3806 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "API Caisse Sage 100c",
+    "version": "0.3.0",
+    "description": "API de l'application de caisse qui remplace la Saisie de caisse décentralisée (SCD) de Sage 100c.\n\n**Pour tester :**\n1. Appeler `POST /auth/login` (section Session) avec `admin` / `ChangezMoi2026!`.\n2. Le jeton est mémorisé automatiquement (bouton Authorize). Sinon, le copier dans Authorize.\n3. Ouvrir une caisse (`POST /journees`), saisir des opérations, clôturer, valider, puis consulter les rapports.\n\nMontants en FCFA, entiers. Dates au format AAAA-MM-JJ. Chaque requête porte aussi l'en-tête `X-Poste` (identifiant du poste de travail) pour le journal d'audit.",
+    "contact": {
+      "name": "KOUAHO N'Guetta Paul Arnaud"
+    }
+  },
+  "servers": [
+    {
+      "url": "/api",
+      "description": "Ce serveur"
+    },
+    {
+      "url": "http://localhost:3333/api",
+      "description": "Développement"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Session",
+      "description": "Connexion, jeton, mot de passe"
+    },
+    {
+      "name": "Référentiels",
+      "description": "Données copiées de Sage par la synchronisation (lecture)"
+    },
+    {
+      "name": "Journées",
+      "description": "Ouverture, clôture avec comptage, réouverture, validation"
+    },
+    {
+      "name": "Opérations",
+      "description": "Règlements clients et fournisseurs, entrées et sorties de caisse"
+    },
+    {
+      "name": "Rapports",
+      "description": "Journal de caisse et récapitulatifs, en JSON, PDF ou Excel"
+    },
+    {
+      "name": "Transfert Sage",
+      "description": "Écriture dans F_CREGLEMENT, rapprochement, tests de comparaison"
+    },
+    {
+      "name": "Audit et postes",
+      "description": "Qui a fait quoi, quand, depuis quel ordinateur"
+    },
+    {
+      "name": "Administration",
+      "description": "Utilisateurs, modes de règlement, synchronisation"
+    }
+  ],
+  "security": [
+    {
+      "jeton": []
+    }
+  ],
+  "paths": {
+    "/auth/login": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Se connecter",
+        "description": "Renvoie un jeton valable 12 heures, à envoyer ensuite dans l'en-tête `Authorization: Bearer <jeton>`. Dans Swagger, le jeton est mémorisé automatiquement après cet appel ; dans Postman aussi.",
+        "responses": {
+          "200": {
+            "description": "Connecté",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "example": "cai_MTU.xxxxxxxx"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "user": {
+                      "$ref": "#/components/schemas/Utilisateur"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Identifiant ou mot de passe incorrect, ou compte désactivé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Poste de travail bloqué",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          }
+        },
+        "operationId": "connexion",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "login",
+                  "password"
+                ],
+                "properties": {
+                  "login": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password"
+                  }
+                }
+              },
+              "example": {
+                "login": "admin",
+                "password": "ChangezMoi2026!"
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Utilisateur connecté",
+        "description": "Le compte du jeton, avec sa caisse.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Utilisateur"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Se déconnecter",
+        "description": "Supprime le jeton utilisé.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      }
+    },
+    "/auth/mot-de-passe": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Changer son mot de passe",
+        "description": "8 caractères au moins.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "actuel",
+                  "nouveau"
+                ],
+                "properties": {
+                  "actuel": {
+                    "type": "string",
+                    "format": "password"
+                  },
+                  "nouveau": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 8
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/poste": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Poste de travail courant",
+        "description": "Le poste reconnu grâce à l'en-tête `X-Poste` (null s'il manque).\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Poste"
+                    }
+                  ],
+                  "nullable": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      }
+    },
+    "/parametres": {
+      "get": {
+        "tags": [
+          "Référentiels"
+        ],
+        "summary": "Paramètres de saisie",
+        "description": "Natures, coupures FCFA, comptes autorisés par nature, règles du justificatif.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      }
+    },
+    "/caisses": {
+      "get": {
+        "tags": [
+          "Référentiels"
+        ],
+        "summary": "Caisses",
+        "description": "Copie de F_CAISSE. Un caissier ne voit que la sienne.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Caisse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      }
+    },
+    "/caisses/{id}/journee": {
+      "get": {
+        "tags": [
+          "Journées"
+        ],
+        "summary": "État d'une caisse",
+        "description": "Journée ouverte, solde théorique et fond repris de la dernière clôture.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "caisse": {
+                      "$ref": "#/components/schemas/Caisse"
+                    },
+                    "journee": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Journee"
+                        }
+                      ],
+                      "nullable": true
+                    },
+                    "solde": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Solde"
+                        }
+                      ],
+                      "nullable": true
+                    },
+                    "fondRepris": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "derniereJournee": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Journee"
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Introuvable"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ]
+      }
+    },
+    "/tiers": {
+      "get": {
+        "tags": [
+          "Référentiels"
+        ],
+        "summary": "Clients et fournisseurs",
+        "description": "Copie de F_COMPTET, 100 par page.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaPagination"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Tiers"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "client ou fournisseur",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "client",
+                "fournisseur"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Début du code ou partie du nom",
+            "schema": {
+              "type": "string"
+            },
+            "example": "DBI"
+          },
+          {
+            "name": "actifs",
+            "in": "query",
+            "required": false,
+            "description": "1 = actifs seulement",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/comptes": {
+      "get": {
+        "tags": [
+          "Référentiels"
+        ],
+        "summary": "Comptes généraux",
+        "description": "Copie de F_COMPTEG. Avec `nature`, seulement les comptes autorisés pour cette nature.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaPagination"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Compte"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "nature",
+            "in": "query",
+            "required": false,
+            "description": "Filtre par nature",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "reglement_client",
+                "reglement_fournisseur",
+                "entree",
+                "sortie"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Début du numéro ou partie du nom",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actifs",
+            "in": "query",
+            "required": false,
+            "description": "1 = actifs seulement",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/modes-reglement": {
+      "get": {
+        "tags": [
+          "Référentiels"
+        ],
+        "summary": "Modes de règlement",
+        "description": "Copie de P_REGLEMENT.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ModeReglement"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      }
+    },
+    "/modes-reglement/{id}": {
+      "patch": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Dire si un mode compte dans le tiroir",
+        "description": "Les modes « espèces » entrent dans le solde théorique.\n\n**Rôles autorisés :** admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModeReglement"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "especes"
+                ],
+                "properties": {
+                  "especes": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "example": {
+                "especes": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/journaux": {
+      "get": {
+        "tags": [
+          "Référentiels"
+        ],
+        "summary": "Journaux",
+        "description": "Copie de F_JOURNAUX.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Journal"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      }
+    },
+    "/journees": {
+      "get": {
+        "tags": [
+          "Journées"
+        ],
+        "summary": "Historique des journées",
+        "description": "50 par page, la plus récente en premier.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaPagination"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Journee"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "caisseId",
+            "in": "query",
+            "required": false,
+            "description": "Caisse",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "statut",
+            "in": "query",
+            "required": false,
+            "description": "Statut",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ouverte",
+                "cloturee",
+                "validee"
+              ]
+            }
+          },
+          {
+            "name": "du",
+            "in": "query",
+            "required": false,
+            "description": "Début",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "au",
+            "in": "query",
+            "required": false,
+            "description": "Fin",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Journées"
+        ],
+        "summary": "Ouvrir la caisse",
+        "description": "Le fond est repris du montant compté à la dernière clôture. `fond` ne sert qu'à la toute première ouverture d'une caisse. Refusé si une journée est déjà ouverte (verrou sur la caisse).\n\n**Rôles autorisés :** caissier (sa caisse), responsable, admin",
+        "responses": {
+          "201": {
+            "description": "Journée ouverte",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Journee"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Déjà ouverte",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "caisseId"
+                ],
+                "properties": {
+                  "caisseId": {
+                    "type": "integer"
+                  },
+                  "fond": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "nullable": true
+                  }
+                }
+              },
+              "example": {
+                "caisseId": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "/journees/{id}": {
+      "get": {
+        "tags": [
+          "Journées"
+        ],
+        "summary": "Détail d'une journée",
+        "description": "Avec le solde et le comptage.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "journee": {
+                      "$ref": "#/components/schemas/Journee"
+                    },
+                    "solde": {
+                      "$ref": "#/components/schemas/Solde"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Introuvable"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ]
+      }
+    },
+    "/journees/{id}/cloture": {
+      "post": {
+        "tags": [
+          "Journées"
+        ],
+        "summary": "Clôturer avec comptage",
+        "description": "Comptage par billets et pièces FCFA. Un écart avec le théorique exige un commentaire d'au moins 5 caractères.\n\n**Rôles autorisés :** caissier (sa caisse), responsable, admin",
+        "responses": {
+          "200": {
+            "description": "Journée clôturée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "journee": {
+                      "$ref": "#/components/schemas/Journee"
+                    },
+                    "solde": {
+                      "$ref": "#/components/schemas/Solde"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "comptage"
+                ],
+                "properties": {
+                  "comptage": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/LigneComptage"
+                    }
+                  },
+                  "commentaire": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              },
+              "example": {
+                "comptage": [
+                  {
+                    "type": "billet",
+                    "valeur": 10000,
+                    "quantite": 4
+                  },
+                  {
+                    "type": "billet",
+                    "valeur": 1000,
+                    "quantite": 2
+                  },
+                  {
+                    "type": "piece",
+                    "valeur": 500,
+                    "quantite": 1
+                  }
+                ],
+                "commentaire": "Billet de 1000 manquant"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/journees/{id}/reouverture": {
+      "post": {
+        "tags": [
+          "Journées"
+        ],
+        "summary": "Rouvrir une journée clôturée",
+        "description": "Motif obligatoire, tracé dans l'audit.\n\n**Rôles autorisés :** responsable, admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Journee"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "motif"
+                ],
+                "properties": {
+                  "motif": {
+                    "type": "string",
+                    "minLength": 5
+                  }
+                }
+              },
+              "example": {
+                "motif": "Erreur de comptage"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/journees/{id}/validation": {
+      "post": {
+        "tags": [
+          "Journées"
+        ],
+        "summary": "Valider une journée",
+        "description": "La journée est verrouillée et ses opérations passent de « brouillon » à « validée » : elles deviennent transférables vers Sage.\n\n**Rôles autorisés :** responsable, admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Journee"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ]
+      }
+    },
+    "/operations": {
+      "get": {
+        "tags": [
+          "Opérations"
+        ],
+        "summary": "Liste des opérations",
+        "description": "100 par page.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaPagination"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Operation"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "journeeId",
+            "in": "query",
+            "required": false,
+            "description": "Journée",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "caisseId",
+            "in": "query",
+            "required": false,
+            "description": "Caisse",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "nature",
+            "in": "query",
+            "required": false,
+            "description": "Nature",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "reglement_client",
+                "reglement_fournisseur",
+                "entree",
+                "sortie"
+              ]
+            }
+          },
+          {
+            "name": "natures",
+            "in": "query",
+            "required": false,
+            "description": "Plusieurs natures séparées par des virgules",
+            "schema": {
+              "type": "string"
+            },
+            "example": "entree,sortie"
+          },
+          {
+            "name": "statut",
+            "in": "query",
+            "required": false,
+            "description": "Statut",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "brouillon",
+                "validee",
+                "transferee",
+                "comptabilisee"
+              ]
+            }
+          },
+          {
+            "name": "du",
+            "in": "query",
+            "required": false,
+            "description": "Début",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "au",
+            "in": "query",
+            "required": false,
+            "description": "Fin",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "recherche",
+            "in": "query",
+            "required": false,
+            "description": "Libellé, référence ou tiers",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Opérations"
+        ],
+        "summary": "Saisir une opération",
+        "description": "Règlement client ou fournisseur, entrée ou sortie de caisse, dans la journée ouverte. Envoyé en multipart à cause de la photo du justificatif (obligatoire pour une sortie). Le numéro est attribué sans trou, sous verrou.\n\n**Rôles autorisés :** caissier (sa caisse), responsable, admin",
+        "responses": {
+          "201": {
+            "description": "Enregistrée en brouillon",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SaisieOperation"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaisieOperation"
+              },
+              "example": {
+                "caisseId": 1,
+                "nature": "entree",
+                "montant": 5555,
+                "libelle": "Apport du gérant",
+                "compte": "4550000",
+                "modeReglementId": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operations/{id}": {
+      "get": {
+        "tags": [
+          "Opérations"
+        ],
+        "summary": "Détail d'une opération",
+        "description": "\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Introuvable"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Opérations"
+        ],
+        "summary": "Modifier une opération",
+        "description": "Seulement en brouillon, dans une journée ouverte.\n\n**Rôles autorisés :** caissier (sa caisse), responsable, admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SaisieOperation"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaisieOperation"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operations/{id}/annulation": {
+      "post": {
+        "tags": [
+          "Opérations"
+        ],
+        "summary": "Annuler une opération",
+        "description": "Crée l'opération inverse (contre-passation) dans la journée ouverte : rien n'est jamais effacé.\n\n**Rôles autorisés :** caissier (sa caisse), responsable, admin",
+        "responses": {
+          "201": {
+            "description": "Opération inverse créée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "motif"
+                ],
+                "properties": {
+                  "motif": {
+                    "type": "string",
+                    "minLength": 5
+                  }
+                }
+              },
+              "example": {
+                "motif": "Erreur de montant"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operations/{id}/justificatif": {
+      "get": {
+        "tags": [
+          "Opérations"
+        ],
+        "summary": "Télécharger le justificatif",
+        "description": "Photo ou PDF joint à la saisie.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "Le fichier",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Introuvable"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ]
+      }
+    },
+    "/rapports/journal": {
+      "get": {
+        "tags": [
+          "Rapports"
+        ],
+        "summary": "Journal de caisse",
+        "description": "Une section par journée : fond, opérations avec le solde espèces après chacune, théorique, comptage, écart. Un an au plus.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "JSON, ou le fichier si format=pdf|xlsx",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalCaisse"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "caisseId",
+            "in": "query",
+            "required": false,
+            "description": "Caisse (ignoré pour un caissier : toujours la sienne)",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "du",
+            "in": "query",
+            "required": true,
+            "description": "Début, AAAA-MM-JJ",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "example": "2026-12-01"
+          },
+          {
+            "name": "au",
+            "in": "query",
+            "required": true,
+            "description": "Fin, AAAA-MM-JJ",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "example": "2026-12-01"
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "json (défaut), pdf ou xlsx pour télécharger le fichier",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "pdf",
+                "xlsx"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "/rapports/recapitulatif": {
+      "get": {
+        "tags": [
+          "Rapports"
+        ],
+        "summary": "Récapitulatif",
+        "description": "Totaux regroupés selon un axe.\n\n**Rôles autorisés :** tous les rôles connectés",
+        "responses": {
+          "200": {
+            "description": "JSON, ou le fichier si format=pdf|xlsx",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recapitulatif"
+                }
+              },
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "caisseId",
+            "in": "query",
+            "required": false,
+            "description": "Caisse (ignoré pour un caissier : toujours la sienne)",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "du",
+            "in": "query",
+            "required": true,
+            "description": "Début, AAAA-MM-JJ",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "example": "2026-12-01"
+          },
+          {
+            "name": "au",
+            "in": "query",
+            "required": true,
+            "description": "Fin, AAAA-MM-JJ",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "example": "2026-12-01"
+          },
+          {
+            "name": "axe",
+            "in": "query",
+            "required": false,
+            "description": "Regroupement",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nature",
+                "mode",
+                "jour",
+                "caissier",
+                "compte"
+              ]
+            },
+            "example": "nature"
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "json (défaut), pdf ou xlsx pour télécharger le fichier",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "pdf",
+                "xlsx"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "/sage/etat": {
+      "get": {
+        "tags": [
+          "Transfert Sage"
+        ],
+        "summary": "État du transfert",
+        "description": "Écriture active ou non, nombre et montant des opérations en attente.\n\n**Rôles autorisés :** responsable, comptable, admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EtatSage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "caisseId",
+            "in": "query",
+            "required": false,
+            "description": "Caisse",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/sage/a-transferer": {
+      "get": {
+        "tags": [
+          "Transfert Sage"
+        ],
+        "summary": "Opérations prêtes",
+        "description": "Opérations « validées » des journées validées, pas encore dans Sage.\n\n**Rôles autorisés :** responsable, comptable, admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Operation"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "caisseId",
+            "in": "query",
+            "required": false,
+            "description": "Caisse",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "du",
+            "in": "query",
+            "required": false,
+            "description": "Début",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "au",
+            "in": "query",
+            "required": false,
+            "description": "Fin",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ]
+      }
+    },
+    "/sage/transferts": {
+      "get": {
+        "tags": [
+          "Transfert Sage"
+        ],
+        "summary": "Historique des lots",
+        "description": "Les 50 derniers.\n\n**Rôles autorisés :** responsable, comptable, admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Transfert"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Transfert Sage"
+        ],
+        "summary": "Lancer un transfert",
+        "description": "Écrit chaque opération prête dans F_CREGLEMENT de la copie Sage (RG_No = MAX+1, pièce de P_COLREGLEMENT, marqueur anti-doublon CS<caisse>-<numéro>). Refusé tant que SAGE_ECRITURE_ACTIVE=false. Relancer ne crée jamais de doublon.\n\n**Rôles autorisés :** comptable, admin",
+        "responses": {
+          "201": {
+            "description": "Lot terminé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transfert"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Écriture désactivée ou lot déjà en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "caisseId": {
+                    "type": "integer"
+                  },
+                  "du": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "au": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "operationIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "example": {
+                "du": "2026-12-01",
+                "au": "2026-12-01"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sage/transferts/{id}": {
+      "get": {
+        "tags": [
+          "Transfert Sage"
+        ],
+        "summary": "Détail d'un lot",
+        "description": "Résultat de chaque opération.\n\n**Rôles autorisés :** responsable, comptable, admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transfert"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Introuvable"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ]
+      }
+    },
+    "/sage/rapprochements": {
+      "get": {
+        "tags": [
+          "Transfert Sage"
+        ],
+        "summary": "Historique des rapprochements",
+        "description": "\n\n**Rôles autorisés :** responsable, comptable, admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Rapprochement"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Transfert Sage"
+        ],
+        "summary": "Lancer un rapprochement",
+        "description": "Compare application, F_CREGLEMENT et F_ECRITUREC ; les opérations retrouvées en comptabilité passent en « comptabilisée ».\n\n**Rôles autorisés :** responsable, comptable, admin",
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rapprochement"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "du",
+                  "au"
+                ],
+                "properties": {
+                  "caisseId": {
+                    "type": "integer"
+                  },
+                  "du": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "au": {
+                    "type": "string",
+                    "format": "date"
+                  }
+                }
+              },
+              "example": {
+                "du": "2026-12-01",
+                "au": "2026-12-01"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sage/rapprochements/{id}": {
+      "get": {
+        "tags": [
+          "Transfert Sage"
+        ],
+        "summary": "Détail d'un rapprochement",
+        "description": "Avec l'état de chaque opération.\n\n**Rôles autorisés :** responsable, comptable, admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rapprochement"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Introuvable"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ]
+      }
+    },
+    "/sage/comparaison": {
+      "get": {
+        "tags": [
+          "Transfert Sage"
+        ],
+        "summary": "Test de comparaison",
+        "description": "Compare deux lignes F_CREGLEMENT (une saisie dans Sage, une écrite par l'application), ou une opération à sa ligne Sage. « identique » est vrai si seules diffèrent les colonnes attendues (RG_No, pièce, heure, marqueur…).\n\n**Rôles autorisés :** comptable, admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comparaison"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "query",
+            "required": false,
+            "description": "cbMarq de la ligne saisie dans Sage",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "obtenu",
+            "in": "query",
+            "required": false,
+            "description": "cbMarq de la ligne écrite par l'application",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "operation",
+            "in": "query",
+            "required": false,
+            "description": "Ou : id d'une opération transférée",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/audit": {
+      "get": {
+        "tags": [
+          "Audit et postes"
+        ],
+        "summary": "Journal d'audit",
+        "description": "Toutes les actions, avec l'utilisateur, l'adresse IP, le poste de travail et l'état avant/après. Non modifiable (trigger PostgreSQL).\n\n**Rôles autorisés :** responsable, comptable, admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "meta": {
+                      "$ref": "#/components/schemas/MetaPagination"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LigneAudit"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "entite",
+            "in": "query",
+            "required": false,
+            "description": "operation, journee, user, poste, transfert…",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entiteId",
+            "in": "query",
+            "required": false,
+            "description": "Id de l'élément",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "query",
+            "required": false,
+            "description": "Utilisateur",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "posteId",
+            "in": "query",
+            "required": false,
+            "description": "Poste de travail",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "description": "Action",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "du",
+            "in": "query",
+            "required": false,
+            "description": "Début",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "au",
+            "in": "query",
+            "required": false,
+            "description": "Fin",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/postes": {
+      "get": {
+        "tags": [
+          "Audit et postes"
+        ],
+        "summary": "Postes de travail",
+        "description": "Chaque ordinateur qui a utilisé l'application, avec son nombre d'actions et d'opérations.\n\n**Rôles autorisés :** responsable, comptable, admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "approbationObligatoire": {
+                      "type": "boolean"
+                    },
+                    "postes": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Poste"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      }
+    },
+    "/postes/{id}": {
+      "patch": {
+        "tags": [
+          "Audit et postes"
+        ],
+        "summary": "Nommer, autoriser ou bloquer un poste",
+        "description": "\n\n**Rôles autorisés :** admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Poste"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nom": {
+                    "type": "string",
+                    "nullable": true,
+                    "maxLength": 60
+                  },
+                  "autorise": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "example": {
+                "nom": "Caisse boutique 1",
+                "autorise": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/utilisateurs": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Utilisateurs",
+        "description": "\n\n**Rôles autorisés :** admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Utilisateur"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Créer un utilisateur",
+        "description": "\n\n**Rôles autorisés :** admin",
+        "responses": {
+          "201": {
+            "description": "Créé",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Utilisateur"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "login",
+                  "nom",
+                  "password",
+                  "role"
+                ],
+                "properties": {
+                  "login": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9._-]+$"
+                  },
+                  "nom": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 8
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "caissier",
+                      "responsable",
+                      "comptable",
+                      "admin"
+                    ]
+                  },
+                  "caisseId": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "collaborateurId": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              },
+              "example": {
+                "login": "a.traore",
+                "nom": "Awa Traoré",
+                "password": "Caisse2026!",
+                "role": "caissier",
+                "caisseId": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "/utilisateurs/{id}": {
+      "put": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Modifier un utilisateur",
+        "description": "Désactiver un compte ou changer son mot de passe coupe ses sessions.\n\n**Rôles autorisés :** admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Utilisateur"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalide"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Identifiant"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nom": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "caissier",
+                      "responsable",
+                      "comptable",
+                      "admin"
+                    ]
+                  },
+                  "caisseId": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "collaborateurId": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "actif": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "example": {
+                "actif": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/collaborateurs": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Caissiers Sage",
+        "description": "Copie de F_COLLABORATEUR, pour lier un utilisateur à son caissier Sage.\n\n**Rôles autorisés :** admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Collaborateur"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      }
+    },
+    "/synchro": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Historique des synchronisations",
+        "description": "Les 30 dernières.\n\n**Rôles autorisés :** admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SyncRun"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Synchroniser les référentiels",
+        "description": "Copie caisses, caissiers, tiers, comptes, journaux et modes depuis la copie Sage.\n\n**Rôles autorisés :** admin",
+        "responses": {
+          "200": {
+            "description": "Réussie",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncRun"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Déjà en cours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Échec côté Sage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      }
+    },
+    "/synchro/test": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Tester la connexion à Sage",
+        "description": "\n\n**Rôles autorisés :** admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonConnecte"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "jeton": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Jeton reçu de POST /auth/login (commence par cai_)"
+      }
+    },
+    "schemas": {
+      "Erreur": {
+        "type": "object",
+        "description": "Toutes les erreurs ont cette forme. `field` désigne le champ fautif quand il y en a un. Une erreur technique ne montre jamais de détail (requête, table) : seulement un message et une référence.",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "field": {
+                  "type": "string"
+                },
+                "reference": {
+                  "type": "string",
+                  "description": "Erreur technique : référence à retrouver dans le journal du serveur"
+                }
+              }
+            }
+          }
+        },
+        "example": {
+          "errors": [
+            {
+              "message": "Écart de -1000 FCFA entre le comptage et le théorique : un commentaire est obligatoire.",
+              "code": "E_ECART_SANS_COMMENTAIRE",
+              "field": "commentaire"
+            }
+          ]
+        }
+      },
+      "MetaPagination": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "perPage": {
+            "type": "integer"
+          },
+          "currentPage": {
+            "type": "integer"
+          },
+          "lastPage": {
+            "type": "integer"
+          },
+          "firstPage": {
+            "type": "integer"
+          }
+        }
+      },
+      "Utilisateur": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "login": {
+            "type": "string",
+            "example": "a.traore"
+          },
+          "nom": {
+            "type": "string",
+            "example": "Awa Traoré"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "caissier",
+              "responsable",
+              "comptable",
+              "admin"
+            ]
+          },
+          "caisseId": {
+            "type": "integer",
+            "nullable": true
+          },
+          "collaborateurId": {
+            "type": "integer",
+            "nullable": true
+          },
+          "actif": {
+            "type": "boolean"
+          },
+          "derniereConnexion": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "caisse": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Caisse"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "Caisse": {
+        "type": "object",
+        "description": "Copie de F_CAISSE",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "sageCaNo": {
+            "type": "integer",
+            "example": 3
+          },
+          "intitule": {
+            "type": "string",
+            "example": "CAIS"
+          },
+          "journalCode": {
+            "type": "string",
+            "nullable": true,
+            "example": "CAIS"
+          },
+          "sageCaissierNo": {
+            "type": "integer",
+            "nullable": true
+          },
+          "actif": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Tiers": {
+        "type": "object",
+        "description": "Copie de F_COMPTET",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "sageCtNum": {
+            "type": "string",
+            "example": "DBIJOUX"
+          },
+          "intitule": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "client",
+              "fournisseur"
+            ]
+          },
+          "compteCollectif": {
+            "type": "string",
+            "nullable": true,
+            "example": "4110000"
+          },
+          "actif": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Compte": {
+        "type": "object",
+        "description": "Copie de F_COMPTEG",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "sageCgNum": {
+            "type": "string",
+            "example": "6064000"
+          },
+          "intitule": {
+            "type": "string"
+          },
+          "actif": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Journal": {
+        "type": "object",
+        "description": "Copie de F_JOURNAUX",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "sageJoNum": {
+            "type": "string",
+            "example": "CAIS"
+          },
+          "intitule": {
+            "type": "string"
+          },
+          "type": {
+            "type": "integer"
+          },
+          "compteTresorerie": {
+            "type": "string",
+            "nullable": true,
+            "example": "5310"
+          },
+          "actif": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ModeReglement": {
+        "type": "object",
+        "description": "Copie de P_REGLEMENT",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "sageIndice": {
+            "type": "integer",
+            "example": 3
+          },
+          "intitule": {
+            "type": "string",
+            "example": "Espèces"
+          },
+          "code": {
+            "type": "string",
+            "nullable": true
+          },
+          "especes": {
+            "type": "boolean",
+            "description": "Compte dans le tiroir"
+          },
+          "actif": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Collaborateur": {
+        "type": "object",
+        "description": "Copie de F_COLLABORATEUR (caissiers)",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "sageCoNo": {
+            "type": "integer"
+          },
+          "nom": {
+            "type": "string"
+          },
+          "prenom": {
+            "type": "string",
+            "nullable": true
+          },
+          "actif": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Solde": {
+        "type": "object",
+        "properties": {
+          "fond": {
+            "type": "integer"
+          },
+          "entreesEspeces": {
+            "type": "integer"
+          },
+          "sortiesEspeces": {
+            "type": "integer"
+          },
+          "theoriqueEspeces": {
+            "type": "integer",
+            "description": "fond + entrées - sorties, en espèces"
+          },
+          "autresModes": {
+            "type": "integer",
+            "description": "Chèques, virements, mobile money"
+          }
+        },
+        "example": {
+          "fond": 50000,
+          "entreesEspeces": 16666,
+          "sortiesEspeces": 24166,
+          "theoriqueEspeces": 42500,
+          "autresModes": 16000
+        }
+      },
+      "Journee": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "caisseId": {
+            "type": "integer"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "statut": {
+            "type": "string",
+            "enum": [
+              "ouverte",
+              "cloturee",
+              "validee"
+            ]
+          },
+          "fondOuverture": {
+            "type": "integer"
+          },
+          "ouvertePar": {
+            "type": "integer"
+          },
+          "ouverteLe": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "theoriqueEspeces": {
+            "type": "integer",
+            "nullable": true
+          },
+          "compteEspeces": {
+            "type": "integer",
+            "nullable": true
+          },
+          "ecart": {
+            "type": "integer",
+            "nullable": true
+          },
+          "commentaireEcart": {
+            "type": "string",
+            "nullable": true
+          },
+          "clotureePar": {
+            "type": "integer",
+            "nullable": true
+          },
+          "clotureeLe": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "valideePar": {
+            "type": "integer",
+            "nullable": true
+          },
+          "valideeLe": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "caisse": {
+            "$ref": "#/components/schemas/Caisse"
+          },
+          "comptages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LigneComptage"
+            }
+          }
+        }
+      },
+      "LigneComptage": {
+        "type": "object",
+        "required": [
+          "type",
+          "valeur",
+          "quantite"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "billet",
+              "piece"
+            ]
+          },
+          "valeur": {
+            "type": "integer",
+            "example": 10000
+          },
+          "quantite": {
+            "type": "integer",
+            "example": 4
+          }
+        }
+      },
+      "Operation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "caisseId": {
+            "type": "integer"
+          },
+          "journeeId": {
+            "type": "integer"
+          },
+          "numero": {
+            "type": "integer",
+            "description": "Numéro par caisse, sans trou"
+          },
+          "nature": {
+            "type": "string",
+            "enum": [
+              "reglement_client",
+              "reglement_fournisseur",
+              "entree",
+              "sortie"
+            ]
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "montant": {
+            "type": "integer",
+            "description": "FCFA, entier positif"
+          },
+          "libelle": {
+            "type": "string",
+            "maxLength": 35
+          },
+          "reference": {
+            "type": "string",
+            "nullable": true
+          },
+          "banque": {
+            "type": "string",
+            "nullable": true
+          },
+          "tiersId": {
+            "type": "integer",
+            "nullable": true
+          },
+          "compte": {
+            "type": "string",
+            "nullable": true
+          },
+          "modeReglementId": {
+            "type": "integer"
+          },
+          "statut": {
+            "type": "string",
+            "enum": [
+              "brouillon",
+              "validee",
+              "transferee",
+              "comptabilisee"
+            ]
+          },
+          "annuleId": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Rempli sur l'opération inverse d'une annulation"
+          },
+          "motifAnnulation": {
+            "type": "string",
+            "nullable": true
+          },
+          "aUnJustificatif": {
+            "type": "boolean"
+          },
+          "posteId": {
+            "type": "integer",
+            "nullable": true
+          },
+          "sageRgNo": {
+            "type": "integer",
+            "nullable": true
+          },
+          "sagePiece": {
+            "type": "string",
+            "nullable": true
+          },
+          "sageCbmarq": {
+            "type": "integer",
+            "nullable": true
+          },
+          "transfertErreur": {
+            "type": "string",
+            "nullable": true
+          },
+          "tiers": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Tiers"
+              }
+            ],
+            "nullable": true
+          },
+          "modeReglement": {
+            "$ref": "#/components/schemas/ModeReglement"
+          }
+        }
+      },
+      "SaisieOperation": {
+        "type": "object",
+        "required": [
+          "caisseId",
+          "nature",
+          "montant",
+          "libelle",
+          "modeReglementId"
+        ],
+        "properties": {
+          "caisseId": {
+            "type": "integer",
+            "example": 1
+          },
+          "nature": {
+            "type": "string",
+            "enum": [
+              "reglement_client",
+              "reglement_fournisseur",
+              "entree",
+              "sortie"
+            ],
+            "example": "sortie"
+          },
+          "montant": {
+            "type": "integer",
+            "minimum": 1,
+            "example": 6666
+          },
+          "libelle": {
+            "type": "string",
+            "maxLength": 35,
+            "example": "Achat fournitures"
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 17,
+            "description": "N° de chèque"
+          },
+          "banque": {
+            "type": "string",
+            "maxLength": 35
+          },
+          "tiersId": {
+            "type": "integer",
+            "description": "Obligatoire pour un règlement"
+          },
+          "compte": {
+            "type": "string",
+            "maxLength": 13,
+            "description": "Obligatoire pour une entrée ou une sortie",
+            "example": "6064000"
+          },
+          "modeReglementId": {
+            "type": "integer",
+            "example": 1
+          },
+          "justificatif": {
+            "type": "string",
+            "format": "binary",
+            "description": "Photo ou PDF, 5 Mo maximum. Obligatoire pour une sortie."
+          }
+        }
+      },
+      "Poste": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "identifiant": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nom": {
+            "type": "string",
+            "nullable": true
+          },
+          "nomMachine": {
+            "type": "string",
+            "nullable": true
+          },
+          "derniereIp": {
+            "type": "string",
+            "nullable": true
+          },
+          "navigateur": {
+            "type": "string",
+            "nullable": true
+          },
+          "autorise": {
+            "type": "boolean"
+          },
+          "libelle": {
+            "type": "string",
+            "example": "Caisse boutique 1"
+          },
+          "premiereVue": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "derniereVue": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "nbActions": {
+            "type": "integer"
+          },
+          "nbOperations": {
+            "type": "integer"
+          }
+        }
+      },
+      "LigneAudit": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "userId": {
+            "type": "integer",
+            "nullable": true
+          },
+          "action": {
+            "type": "string",
+            "example": "operation_creee"
+          },
+          "entite": {
+            "type": "string",
+            "example": "operation"
+          },
+          "entiteId": {
+            "type": "integer",
+            "nullable": true
+          },
+          "avant": {
+            "type": "object",
+            "nullable": true
+          },
+          "apres": {
+            "type": "object",
+            "nullable": true
+          },
+          "ip": {
+            "type": "string",
+            "nullable": true
+          },
+          "posteId": {
+            "type": "integer",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "user": {
+            "$ref": "#/components/schemas/Utilisateur"
+          },
+          "poste": {
+            "$ref": "#/components/schemas/Poste"
+          }
+        }
+      },
+      "SyncRun": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "statut": {
+            "type": "string",
+            "enum": [
+              "en_cours",
+              "reussi",
+              "echec"
+            ]
+          },
+          "detail": {
+            "type": "object",
+            "description": "Par référentiel : ajoutés, mis à jour, mis en sommeil"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "debut": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fin": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "JournalCaisse": {
+        "type": "object",
+        "description": "Une section par journée, solde espèces après chaque opération",
+        "properties": {
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "journeeId": {
+                  "type": "integer"
+                },
+                "caisse": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "statut": {
+                  "type": "string"
+                },
+                "fond": {
+                  "type": "integer"
+                },
+                "lignes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "numero": {
+                        "type": "integer"
+                      },
+                      "date": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "heure": {
+                        "type": "string"
+                      },
+                      "nature": {
+                        "type": "string"
+                      },
+                      "libelle": {
+                        "type": "string"
+                      },
+                      "tiersOuCompte": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "type": "string"
+                      },
+                      "entree": {
+                        "type": "integer"
+                      },
+                      "sortie": {
+                        "type": "integer"
+                      },
+                      "soldeEspeces": {
+                        "type": "integer"
+                      },
+                      "statut": {
+                        "type": "string"
+                      },
+                      "caissier": {
+                        "type": "string"
+                      },
+                      "annulation": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                },
+                "totalEntrees": {
+                  "type": "integer"
+                },
+                "totalSorties": {
+                  "type": "integer"
+                },
+                "theoriqueEspeces": {
+                  "type": "integer"
+                },
+                "compteEspeces": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "ecart": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          },
+          "totalEntrees": {
+            "type": "integer"
+          },
+          "totalSorties": {
+            "type": "integer"
+          },
+          "nombreOperations": {
+            "type": "integer"
+          }
+        }
+      },
+      "Recapitulatif": {
+        "type": "object",
+        "properties": {
+          "axe": {
+            "type": "string",
+            "enum": [
+              "nature",
+              "mode",
+              "jour",
+              "caissier",
+              "compte"
+            ]
+          },
+          "lignes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cle": {
+                  "type": "string"
+                },
+                "libelle": {
+                  "type": "string"
+                },
+                "nombre": {
+                  "type": "integer"
+                },
+                "entrees": {
+                  "type": "integer"
+                },
+                "sorties": {
+                  "type": "integer"
+                },
+                "net": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "total": {
+            "type": "object",
+            "properties": {
+              "nombre": {
+                "type": "integer"
+              },
+              "entrees": {
+                "type": "integer"
+              },
+              "sorties": {
+                "type": "integer"
+              },
+              "net": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "EtatSage": {
+        "type": "object",
+        "properties": {
+          "ecritureActive": {
+            "type": "boolean",
+            "description": "SAGE_ECRITURE_ACTIVE"
+          },
+          "enAttente": {
+            "type": "integer"
+          },
+          "montantEnAttente": {
+            "type": "integer"
+          },
+          "parametres": {
+            "type": "object"
+          },
+          "differencesAttendues": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Transfert": {
+        "type": "object",
+        "description": "Un lot de transfert vers F_CREGLEMENT",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "statut": {
+            "type": "string",
+            "enum": [
+              "en_cours",
+              "termine",
+              "erreurs",
+              "echec"
+            ]
+          },
+          "nbEcrites": {
+            "type": "integer"
+          },
+          "nbRattachees": {
+            "type": "integer",
+            "description": "Déjà présentes dans Sage (marqueur retrouvé)"
+          },
+          "nbErreurs": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "detail": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "operationId": {
+                  "type": "integer"
+                },
+                "numero": {
+                  "type": "integer"
+                },
+                "resultat": {
+                  "type": "string",
+                  "enum": [
+                    "ecrite",
+                    "rattachee",
+                    "erreur"
+                  ]
+                },
+                "rgNo": {
+                  "type": "integer"
+                },
+                "piece": {
+                  "type": "string"
+                },
+                "cbMarq": {
+                  "type": "integer"
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "debut": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fin": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "Rapprochement": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "du": {
+            "type": "string",
+            "format": "date"
+          },
+          "au": {
+            "type": "string",
+            "format": "date"
+          },
+          "totalApplication": {
+            "type": "integer"
+          },
+          "totalSage": {
+            "type": "integer"
+          },
+          "totalComptabilite": {
+            "type": "integer"
+          },
+          "equilibre": {
+            "type": "boolean"
+          },
+          "nbComptabilisees": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "object",
+            "properties": {
+              "compte": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              },
+              "lignes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "operationId": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "numero": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "cbMarq": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "etat": {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "non_comptabilisee",
+                        "absente_sage",
+                        "montant_sage_different",
+                        "ecriture_absente",
+                        "montant_compta_different",
+                        "orpheline_sage"
+                      ]
+                    },
+                    "montantApp": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "montantSage": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "montantCompta": {
+                      "type": "integer",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Comparaison": {
+        "type": "object",
+        "properties": {
+          "identique": {
+            "type": "boolean",
+            "description": "Vrai si toutes les différences sont attendues"
+          },
+          "colonnes": {
+            "type": "integer"
+          },
+          "differences": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "colonne": {
+                  "type": "string"
+                },
+                "reference": {},
+                "obtenu": {},
+                "attendue": {
+                  "type": "boolean"
+                },
+                "raison": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "NonConnecte": {
+        "description": "Pas connecté, ou jeton expiré",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Erreur"
+            }
+          }
+        }
+      },
+      "Interdit": {
+        "description": "Rôle insuffisant, ou poste de travail bloqué",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Erreur"
+            }
+          }
+        }
+      },
+      "Invalide": {
+        "description": "Donnée invalide ou règle métier non respectée",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Erreur"
+            }
+          }
+        }
+      },
+      "Introuvable": {
+        "description": "Élément inexistant",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Erreur"
+            }
+          }
+        }
+      }
+    }
+  }
+}

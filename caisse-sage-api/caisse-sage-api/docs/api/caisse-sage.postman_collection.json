@@ -1,0 +1,1519 @@
+{
+  "info": {
+    "_postman_id": "830799bf-1661-500e-8fb9-1af35251f2b0",
+    "name": "API Caisse Sage 100c",
+    "description": "API de l'application de caisse qui remplace la Saisie de caisse décentralisée (SCD) de Sage 100c.\n\n**Pour tester :**\n1. Appeler `POST /auth/login` (section Session) avec `admin` / `ChangezMoi2026!`.\n2. Le jeton est mémorisé automatiquement (bouton Authorize). Sinon, le copier dans Authorize.\n3. Ouvrir une caisse (`POST /journees`), saisir des opérations, clôturer, valider, puis consulter les rapports.\n\nMontants en FCFA, entiers. Dates au format AAAA-MM-JJ. Chaque requête porte aussi l'en-tête `X-Poste` (identifiant du poste de travail) pour le journal d'audit.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Identifie Postman comme un poste de travail dans le journal d'audit",
+          "pm.request.headers.upsert({ key: 'X-Poste', value: pm.collectionVariables.get('poste') });"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3333/api"
+    },
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "poste",
+      "value": "c86e96a5-d9c6-5b69-9dec-b41de895d66e"
+    }
+  ],
+  "item": [
+    {
+      "name": "Session",
+      "description": "Connexion, jeton, mot de passe",
+      "item": [
+        {
+          "name": "Se connecter",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Renvoie un jeton valable 12 heures, à envoyer ensuite dans l'en-tête `Authorization: Bearer <jeton>`. Dans Swagger, le jeton est mémorisé automatiquement après cet appel ; dans Postman aussi.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"login\": \"admin\",\n  \"password\": \"ChangezMoi2026!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Mémorise le jeton pour toutes les requêtes suivantes",
+                  "pm.test('Connexion réussie', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "if (r.token) { pm.collectionVariables.set('token', r.token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Utilisateur connecté",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Le compte du jeton, avec sa caisse.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Se déconnecter",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Supprime le jeton utilisé.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Changer son mot de passe",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/mot-de-passe",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "mot-de-passe"
+              ]
+            },
+            "description": "8 caractères au moins.\n\n**Rôles autorisés :** tous les rôles connectés",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actuel\": \"\",\n  \"nouveau\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Poste de travail courant",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/poste",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "poste"
+              ]
+            },
+            "description": "Le poste reconnu grâce à l'en-tête `X-Poste` (null s'il manque).\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Référentiels",
+      "description": "Données copiées de Sage par la synchronisation (lecture)",
+      "item": [
+        {
+          "name": "Paramètres de saisie",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/parametres",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "parametres"
+              ]
+            },
+            "description": "Natures, coupures FCFA, comptes autorisés par nature, règles du justificatif.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Caisses",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/caisses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "caisses"
+              ]
+            },
+            "description": "Copie de F_CAISSE. Un caissier ne voit que la sienne.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Clients et fournisseurs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tiers?q=DBI",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tiers"
+              ],
+              "query": [
+                {
+                  "key": "type",
+                  "value": "",
+                  "description": "client ou fournisseur",
+                  "disabled": true
+                },
+                {
+                  "key": "q",
+                  "value": "DBI",
+                  "description": "Début du code ou partie du nom",
+                  "disabled": false
+                },
+                {
+                  "key": "actifs",
+                  "value": "",
+                  "description": "1 = actifs seulement",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "",
+                  "description": "Page",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Copie de F_COMPTET, 100 par page.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Comptes généraux",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/comptes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "comptes"
+              ],
+              "query": [
+                {
+                  "key": "nature",
+                  "value": "",
+                  "description": "Filtre par nature",
+                  "disabled": true
+                },
+                {
+                  "key": "q",
+                  "value": "",
+                  "description": "Début du numéro ou partie du nom",
+                  "disabled": true
+                },
+                {
+                  "key": "actifs",
+                  "value": "",
+                  "description": "1 = actifs seulement",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "",
+                  "description": "Page",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Copie de F_COMPTEG. Avec `nature`, seulement les comptes autorisés pour cette nature.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Modes de règlement",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/modes-reglement",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "modes-reglement"
+              ]
+            },
+            "description": "Copie de P_REGLEMENT.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Journaux",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/journaux",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "journaux"
+              ]
+            },
+            "description": "Copie de F_JOURNAUX.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Journées",
+      "description": "Ouverture, clôture avec comptage, réouverture, validation",
+      "item": [
+        {
+          "name": "État d'une caisse",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/caisses/:id/journee",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "caisses",
+                ":id",
+                "journee"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "Journée ouverte, solde théorique et fond repris de la dernière clôture.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Historique des journées",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/journees",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "journees"
+              ],
+              "query": [
+                {
+                  "key": "caisseId",
+                  "value": "",
+                  "description": "Caisse",
+                  "disabled": true
+                },
+                {
+                  "key": "statut",
+                  "value": "",
+                  "description": "Statut",
+                  "disabled": true
+                },
+                {
+                  "key": "du",
+                  "value": "",
+                  "description": "Début",
+                  "disabled": true
+                },
+                {
+                  "key": "au",
+                  "value": "",
+                  "description": "Fin",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "",
+                  "description": "Page",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "50 par page, la plus récente en premier.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Ouvrir la caisse",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/journees",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "journees"
+              ]
+            },
+            "description": "Le fond est repris du montant compté à la dernière clôture. `fond` ne sert qu'à la toute première ouverture d'une caisse. Refusé si une journée est déjà ouverte (verrou sur la caisse).\n\n**Rôles autorisés :** caissier (sa caisse), responsable, admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"caisseId\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Détail d'une journée",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/journees/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "journees",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "Avec le solde et le comptage.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Clôturer avec comptage",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/journees/:id/cloture",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "journees",
+                ":id",
+                "cloture"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "Comptage par billets et pièces FCFA. Un écart avec le théorique exige un commentaire d'au moins 5 caractères.\n\n**Rôles autorisés :** caissier (sa caisse), responsable, admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"comptage\": [\n    {\n      \"type\": \"billet\",\n      \"valeur\": 10000,\n      \"quantite\": 4\n    },\n    {\n      \"type\": \"billet\",\n      \"valeur\": 1000,\n      \"quantite\": 2\n    },\n    {\n      \"type\": \"piece\",\n      \"valeur\": 500,\n      \"quantite\": 1\n    }\n  ],\n  \"commentaire\": \"Billet de 1000 manquant\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Rouvrir une journée clôturée",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/journees/:id/reouverture",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "journees",
+                ":id",
+                "reouverture"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "Motif obligatoire, tracé dans l'audit.\n\n**Rôles autorisés :** responsable, admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"motif\": \"Erreur de comptage\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Valider une journée",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/journees/:id/validation",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "journees",
+                ":id",
+                "validation"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "La journée est verrouillée et ses opérations passent de « brouillon » à « validée » : elles deviennent transférables vers Sage.\n\n**Rôles autorisés :** responsable, admin"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Opérations",
+      "description": "Règlements clients et fournisseurs, entrées et sorties de caisse",
+      "item": [
+        {
+          "name": "Liste des opérations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/operations?natures=entree,sortie",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "operations"
+              ],
+              "query": [
+                {
+                  "key": "journeeId",
+                  "value": "",
+                  "description": "Journée",
+                  "disabled": true
+                },
+                {
+                  "key": "caisseId",
+                  "value": "",
+                  "description": "Caisse",
+                  "disabled": true
+                },
+                {
+                  "key": "nature",
+                  "value": "",
+                  "description": "Nature",
+                  "disabled": true
+                },
+                {
+                  "key": "natures",
+                  "value": "entree,sortie",
+                  "description": "Plusieurs natures séparées par des virgules",
+                  "disabled": false
+                },
+                {
+                  "key": "statut",
+                  "value": "",
+                  "description": "Statut",
+                  "disabled": true
+                },
+                {
+                  "key": "du",
+                  "value": "",
+                  "description": "Début",
+                  "disabled": true
+                },
+                {
+                  "key": "au",
+                  "value": "",
+                  "description": "Fin",
+                  "disabled": true
+                },
+                {
+                  "key": "recherche",
+                  "value": "",
+                  "description": "Libellé, référence ou tiers",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "",
+                  "description": "Page",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "100 par page.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Saisir une opération",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/operations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "operations"
+              ]
+            },
+            "description": "Règlement client ou fournisseur, entrée ou sortie de caisse, dans la journée ouverte. Envoyé en multipart à cause de la photo du justificatif (obligatoire pour une sortie). Le numéro est attribué sans trou, sous verrou.\n\n**Rôles autorisés :** caissier (sa caisse), responsable, admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"caisseId\": 1,\n  \"nature\": \"entree\",\n  \"montant\": 5555,\n  \"libelle\": \"Apport du gérant\",\n  \"compte\": \"4550000\",\n  \"modeReglementId\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Détail d'une opération",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/operations/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "operations",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Modifier une opération",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/operations/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "operations",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "Seulement en brouillon, dans une journée ouverte.\n\n**Rôles autorisés :** caissier (sa caisse), responsable, admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"caisseId\": 1,\n  \"nature\": \"sortie\",\n  \"montant\": 6666,\n  \"libelle\": \"Achat fournitures\",\n  \"modeReglementId\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Annuler une opération",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/operations/:id/annulation",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "operations",
+                ":id",
+                "annulation"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "Crée l'opération inverse (contre-passation) dans la journée ouverte : rien n'est jamais effacé.\n\n**Rôles autorisés :** caissier (sa caisse), responsable, admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"motif\": \"Erreur de montant\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Télécharger le justificatif",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/operations/:id/justificatif",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "operations",
+                ":id",
+                "justificatif"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "Photo ou PDF joint à la saisie.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rapports",
+      "description": "Journal de caisse et récapitulatifs, en JSON, PDF ou Excel",
+      "item": [
+        {
+          "name": "Journal de caisse",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/rapports/journal?du=2026-12-01&au=2026-12-01",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "rapports",
+                "journal"
+              ],
+              "query": [
+                {
+                  "key": "caisseId",
+                  "value": "",
+                  "description": "Caisse (ignoré pour un caissier : toujours la sienne)",
+                  "disabled": true
+                },
+                {
+                  "key": "du",
+                  "value": "2026-12-01",
+                  "description": "Début, AAAA-MM-JJ",
+                  "disabled": false
+                },
+                {
+                  "key": "au",
+                  "value": "2026-12-01",
+                  "description": "Fin, AAAA-MM-JJ",
+                  "disabled": false
+                },
+                {
+                  "key": "format",
+                  "value": "",
+                  "description": "json (défaut), pdf ou xlsx pour télécharger le fichier",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Une section par journée : fond, opérations avec le solde espèces après chacune, théorique, comptage, écart. Un an au plus.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        },
+        {
+          "name": "Récapitulatif",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/rapports/recapitulatif?du=2026-12-01&au=2026-12-01&axe=nature",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "rapports",
+                "recapitulatif"
+              ],
+              "query": [
+                {
+                  "key": "caisseId",
+                  "value": "",
+                  "description": "Caisse (ignoré pour un caissier : toujours la sienne)",
+                  "disabled": true
+                },
+                {
+                  "key": "du",
+                  "value": "2026-12-01",
+                  "description": "Début, AAAA-MM-JJ",
+                  "disabled": false
+                },
+                {
+                  "key": "au",
+                  "value": "2026-12-01",
+                  "description": "Fin, AAAA-MM-JJ",
+                  "disabled": false
+                },
+                {
+                  "key": "axe",
+                  "value": "nature",
+                  "description": "Regroupement",
+                  "disabled": false
+                },
+                {
+                  "key": "format",
+                  "value": "",
+                  "description": "json (défaut), pdf ou xlsx pour télécharger le fichier",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Totaux regroupés selon un axe.\n\n**Rôles autorisés :** tous les rôles connectés"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Transfert Sage",
+      "description": "Écriture dans F_CREGLEMENT, rapprochement, tests de comparaison",
+      "item": [
+        {
+          "name": "État du transfert",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sage/etat",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sage",
+                "etat"
+              ],
+              "query": [
+                {
+                  "key": "caisseId",
+                  "value": "",
+                  "description": "Caisse",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Écriture active ou non, nombre et montant des opérations en attente.\n\n**Rôles autorisés :** responsable, comptable, admin"
+          }
+        },
+        {
+          "name": "Opérations prêtes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sage/a-transferer",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sage",
+                "a-transferer"
+              ],
+              "query": [
+                {
+                  "key": "caisseId",
+                  "value": "",
+                  "description": "Caisse",
+                  "disabled": true
+                },
+                {
+                  "key": "du",
+                  "value": "",
+                  "description": "Début",
+                  "disabled": true
+                },
+                {
+                  "key": "au",
+                  "value": "",
+                  "description": "Fin",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Opérations « validées » des journées validées, pas encore dans Sage.\n\n**Rôles autorisés :** responsable, comptable, admin"
+          }
+        },
+        {
+          "name": "Historique des lots",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sage/transferts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sage",
+                "transferts"
+              ]
+            },
+            "description": "Les 50 derniers.\n\n**Rôles autorisés :** responsable, comptable, admin"
+          }
+        },
+        {
+          "name": "Lancer un transfert",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/sage/transferts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sage",
+                "transferts"
+              ]
+            },
+            "description": "Écrit chaque opération prête dans F_CREGLEMENT de la copie Sage (RG_No = MAX+1, pièce de P_COLREGLEMENT, marqueur anti-doublon CS<caisse>-<numéro>). Refusé tant que SAGE_ECRITURE_ACTIVE=false. Relancer ne crée jamais de doublon.\n\n**Rôles autorisés :** comptable, admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"du\": \"2026-12-01\",\n  \"au\": \"2026-12-01\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Détail d'un lot",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sage/transferts/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sage",
+                "transferts",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "Résultat de chaque opération.\n\n**Rôles autorisés :** responsable, comptable, admin"
+          }
+        },
+        {
+          "name": "Historique des rapprochements",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sage/rapprochements",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sage",
+                "rapprochements"
+              ]
+            },
+            "description": "\n\n**Rôles autorisés :** responsable, comptable, admin"
+          }
+        },
+        {
+          "name": "Lancer un rapprochement",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/sage/rapprochements",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sage",
+                "rapprochements"
+              ]
+            },
+            "description": "Compare application, F_CREGLEMENT et F_ECRITUREC ; les opérations retrouvées en comptabilité passent en « comptabilisée ».\n\n**Rôles autorisés :** responsable, comptable, admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"du\": \"2026-12-01\",\n  \"au\": \"2026-12-01\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Détail d'un rapprochement",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sage/rapprochements/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sage",
+                "rapprochements",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "Avec l'état de chaque opération.\n\n**Rôles autorisés :** responsable, comptable, admin"
+          }
+        },
+        {
+          "name": "Test de comparaison",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sage/comparaison",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sage",
+                "comparaison"
+              ],
+              "query": [
+                {
+                  "key": "reference",
+                  "value": "",
+                  "description": "cbMarq de la ligne saisie dans Sage",
+                  "disabled": true
+                },
+                {
+                  "key": "obtenu",
+                  "value": "",
+                  "description": "cbMarq de la ligne écrite par l'application",
+                  "disabled": true
+                },
+                {
+                  "key": "operation",
+                  "value": "",
+                  "description": "Ou : id d'une opération transférée",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Compare deux lignes F_CREGLEMENT (une saisie dans Sage, une écrite par l'application), ou une opération à sa ligne Sage. « identique » est vrai si seules diffèrent les colonnes attendues (RG_No, pièce, heure, marqueur…).\n\n**Rôles autorisés :** comptable, admin"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Audit et postes",
+      "description": "Qui a fait quoi, quand, depuis quel ordinateur",
+      "item": [
+        {
+          "name": "Journal d'audit",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/audit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "audit"
+              ],
+              "query": [
+                {
+                  "key": "entite",
+                  "value": "",
+                  "description": "operation, journee, user, poste, transfert…",
+                  "disabled": true
+                },
+                {
+                  "key": "entiteId",
+                  "value": "",
+                  "description": "Id de l'élément",
+                  "disabled": true
+                },
+                {
+                  "key": "userId",
+                  "value": "",
+                  "description": "Utilisateur",
+                  "disabled": true
+                },
+                {
+                  "key": "posteId",
+                  "value": "",
+                  "description": "Poste de travail",
+                  "disabled": true
+                },
+                {
+                  "key": "action",
+                  "value": "",
+                  "description": "Action",
+                  "disabled": true
+                },
+                {
+                  "key": "du",
+                  "value": "",
+                  "description": "Début",
+                  "disabled": true
+                },
+                {
+                  "key": "au",
+                  "value": "",
+                  "description": "Fin",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "",
+                  "description": "Page",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Toutes les actions, avec l'utilisateur, l'adresse IP, le poste de travail et l'état avant/après. Non modifiable (trigger PostgreSQL).\n\n**Rôles autorisés :** responsable, comptable, admin"
+          }
+        },
+        {
+          "name": "Postes de travail",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/postes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "postes"
+              ]
+            },
+            "description": "Chaque ordinateur qui a utilisé l'application, avec son nombre d'actions et d'opérations.\n\n**Rôles autorisés :** responsable, comptable, admin"
+          }
+        },
+        {
+          "name": "Nommer, autoriser ou bloquer un poste",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/postes/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "postes",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "\n\n**Rôles autorisés :** admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nom\": \"Caisse boutique 1\",\n  \"autorise\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Administration",
+      "description": "Utilisateurs, modes de règlement, synchronisation",
+      "item": [
+        {
+          "name": "Dire si un mode compte dans le tiroir",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/modes-reglement/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "modes-reglement",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "Les modes « espèces » entrent dans le solde théorique.\n\n**Rôles autorisés :** admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"especes\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Utilisateurs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/utilisateurs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "utilisateurs"
+              ]
+            },
+            "description": "\n\n**Rôles autorisés :** admin"
+          }
+        },
+        {
+          "name": "Créer un utilisateur",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/utilisateurs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "utilisateurs"
+              ]
+            },
+            "description": "\n\n**Rôles autorisés :** admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"login\": \"a.traore\",\n  \"nom\": \"Awa Traoré\",\n  \"password\": \"Caisse2026!\",\n  \"role\": \"caissier\",\n  \"caisseId\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Modifier un utilisateur",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/utilisateurs/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "utilisateurs",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Identifiant"
+                }
+              ]
+            },
+            "description": "Désactiver un compte ou changer son mot de passe coupe ses sessions.\n\n**Rôles autorisés :** admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actif\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Caissiers Sage",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/collaborateurs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "collaborateurs"
+              ]
+            },
+            "description": "Copie de F_COLLABORATEUR, pour lier un utilisateur à son caissier Sage.\n\n**Rôles autorisés :** admin"
+          }
+        },
+        {
+          "name": "Historique des synchronisations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/synchro",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "synchro"
+              ]
+            },
+            "description": "Les 30 dernières.\n\n**Rôles autorisés :** admin"
+          }
+        },
+        {
+          "name": "Synchroniser les référentiels",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/synchro",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "synchro"
+              ]
+            },
+            "description": "Copie caisses, caissiers, tiers, comptes, journaux et modes depuis la copie Sage.\n\n**Rôles autorisés :** admin"
+          }
+        },
+        {
+          "name": "Tester la connexion à Sage",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/synchro/test",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "synchro",
+                "test"
+              ]
+            },
+            "description": "\n\n**Rôles autorisés :** admin"
+          }
+        }
+      ]
+    }
+  ]
+}
